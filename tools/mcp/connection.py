@@ -86,6 +86,7 @@ from tools.mcp.transport import (
     _track_spawned_children,
     _write_stderr_log_header,
 )
+from tools.mcp.unsent_calls import wake_unattended
 
 logger = logging.getLogger("tools.mcp.client")
 _store = get_runtime_store()
@@ -548,7 +549,8 @@ class MCPServerTask:
                         continue
                     try:
                         async with self._rpc_lock:
-                            await self._keepalive_probe()
+                            with contextvar_set(_oauth_interactive_enabled, False):  # no user is waiting for this
+                                await self._keepalive_probe()
                     except Exception as exc:
                         root = _unwrap_exception_group(exc)
                         logger.warning(
@@ -559,7 +561,7 @@ class MCPServerTask:
                             exc_info=True,
                         )
                         self.mark_suspect(f"keepalive failed: {type(root).__name__}: {root}")
-                        self._reconnect_event.set()
+                        wake_unattended(self)
                         break
                     self._mark_session_proven()
         finally:
