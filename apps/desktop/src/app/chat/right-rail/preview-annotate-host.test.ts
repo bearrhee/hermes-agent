@@ -8,6 +8,7 @@ import {
   bindPreviewExecuteJavaScript,
   captureAnnotateCrop,
   type PreviewAnnotateGuest,
+  syncAnnotatePins,
   waitAnnotateEvent
 } from './preview-annotate-host'
 import { withPreviewGuestActivity } from './preview-drive-channels'
@@ -34,11 +35,39 @@ describe('preview annotate host', () => {
     await expect(bindPreviewExecuteJavaScript(webview)('1+1')).resolves.toBe(2)
   })
 
+  it('never hands on a pick without a place, or something that is no event', async () => {
+    const answers: unknown[] = [{ type: 'pick-area' }, { rect: { height: 1, width: 1, x: 1 }, type: 'reposition' }, { __zone_symbol__state: null }, null]
+    const guest = { executeJavaScript: async () => answers.shift(), withActivity: withoutScheduling }
+
+    expect(await waitAnnotateEvent(guest)).toEqual({ type: 'lost' })
+    expect(await waitAnnotateEvent(guest)).toEqual({ type: 'lost' })
+    expect(await waitAnnotateEvent(guest)).toEqual({ failed: true, type: 'end' })
+    expect(await waitAnnotateEvent(guest)).toEqual({ failed: true, type: 'end' })
+  })
+
+  it('marks on a page only the comments that were left there', async () => {
+    const executeJavaScript = vi.fn(async (_code: string) => undefined)
+    const rect = { height: 1, width: 1, x: 1, y: 1 }
+    const pin = { imageDataUrl: '', kind: 'area' as const, note: '', pageTitle: '', rect }
+
+    await syncAnnotatePins(
+      { executeJavaScript, withActivity: withoutScheduling },
+      [
+        { ...pin, id: 'a', number: 1, pageUrl: 'http://site.test/one#part' },
+        { ...pin, id: 'b', number: 2, pageUrl: 'http://site.test/two' }
+      ],
+      'http://site.test/one'
+    )
+
+    expect(executeJavaScript.mock.calls[0][0]).toContain('[{"kind":"area","number":1,')
+    expect(executeJavaScript.mock.calls[0][0]).toContain('{"away":true,"kind":"area","number":2,')
+  })
+
   it('pads the element crop before capture', async () => {
     const capture = vi.fn(async (_rect: unknown, _signal?: AbortSignal) => 'data:image/png;base64,AA==')
 
     await captureAnnotateCrop(
-      { capture, executeJavaScript: vi.fn(), withActivity: withoutScheduling },
+      { capture, executeJavaScript: vi.fn(async () => true), withActivity: withoutScheduling },
       { height: 16, width: 40, x: 10, y: 20 }
     )
 
@@ -50,13 +79,21 @@ describe('preview annotate host', () => {
     })
   })
 
-  it('still captures when the overlay cannot be reached', async () => {
+  it.each([
+    ['the overlay cannot be reached', new Error('guest is gone'), true, 0],
+    ['the page was not covered', false, true, 0],
+    ['something moved while the picture was taken', true, false, 1],
+    ['the end cannot be confirmed', true, new Error('guest is gone'), 1]
+  ])('gives no picture when %s', async (_when, begin, end, taken) => {
     const capture = vi.fn(async () => 'data:image/png;base64,AA==')
-
     const executeJavaScript = vi.fn(async (code: string) => {
-      void code
+      const answer = code.includes('beginCapture') ? begin : end
 
-      throw new Error('guest is gone')
+      if (answer instanceof Error) {
+        throw answer
+      }
+
+      return answer
     })
 
     await expect(
@@ -64,7 +101,9 @@ describe('preview annotate host', () => {
         { capture, executeJavaScript, withActivity: withoutScheduling },
         { height: 16, width: 40, x: 10, y: 20 }
       )
-    ).resolves.toContain('data:image/png')
+    ).rejects.toThrow()
+    expect(capture).toHaveBeenCalledTimes(taken)
+    expect(executeJavaScript.mock.calls.some(([code]) => code.includes('endCapture'))).toBe(true)
   })
 
   it.each([false, true])(

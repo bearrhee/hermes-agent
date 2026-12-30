@@ -7,6 +7,7 @@ import {
   ANNOTATE_CROP_PAD,
   annotateInPageSource,
   type AnnotatePageEvent,
+  type AnnotatePin,
   type AnnotatePinChrome
 } from '@/lib/preview-annotate'
 
@@ -139,19 +140,53 @@ async function teardownAnnotateOverlay(guest: PreviewAnnotateGuest, session: num
   `)
 }
 
+const isPlace = (rect: unknown): boolean =>
+  ['height', 'width', 'x', 'y'].every(side => Number.isFinite((rect as null | Record<string, unknown>)?.[side]))
+
+/** The next event, checked: the page's own script runs where it is made, so its
+ *  shape is a claim. A pick without a place is `lost`; anything that is no event
+ *  ends the session, since asking again would get the same answer at once. */
 export async function waitAnnotateEvent(guest: PreviewAnnotateGuest): Promise<AnnotatePageEvent> {
-  const event = await guest.executeJavaScript(`
-    window.__hermesAnnotate ? window.__hermesAnnotate.wait() : Promise.resolve({ type: 'end' })
-  `)
+  const event = (await guest.executeJavaScript(`
+    window.__hermesAnnotate ? window.__hermesAnnotate.wait() : ({ type: 'end' })
+  `)) as (AnnotatePageEvent & { rect?: unknown }) | null
 
-  return event as AnnotatePageEvent
+  if (event?.type === 'pick-element' || event?.type === 'pick-area' || event?.type === 'reposition') {
+    return isPlace(event.rect) ? event : { type: 'lost' }
+  }
+
+  return event?.type === 'end' || event?.type === 'lost' ? event : { failed: true, type: 'end' }
 }
 
-export async function syncAnnotatePins(guest: PreviewAnnotateGuest, pins: AnnotatePinChrome[]): Promise<void> {
+/** Draw the marks of the comments left on the page at `url`. Those of another
+ *  page go along as `away`: here they could only point at the wrong thing.
+ *  `keepDraft`: a comment is still being written, and is none of `pins`. */
+export async function syncAnnotatePins(
+  guest: PreviewAnnotateGuest,
+  pins: readonly AnnotatePin[],
+  url: string,
+  keepDraft = false
+): Promise<void> {
+  const chrome = pins.map(
+    ({ identity, kind, number, page, pageUrl, rect }): AnnotatePinChrome => ({
+      away: !samePage(pageUrl, url) || undefined,
+      inside: identity?.inside,
+      kind,
+      number,
+      page,
+      rect,
+      selector: identity?.selector,
+      text: identity?.text
+    })
+  )
+
   await guest.executeJavaScript(`
-    window.__hermesAnnotate && window.__hermesAnnotate.showPins(${JSON.stringify(pins)})
+    window.__hermesAnnotate && window.__hermesAnnotate.showPins(${JSON.stringify(chrome)}, ${keepDraft})
   `)
 }
+
+/** The same page, wherever in it the address points. */
+const samePage = (one: string, other: string): boolean => one.replace(/#(?![!/]).*$/, '') === other.replace(/#(?![!/]).*$/, '')
 
 export async function showAnnotateDraft(
   guest: PreviewAnnotateGuest,
@@ -169,15 +204,8 @@ export async function hideAnnotateDraft(guest: PreviewAnnotateGuest): Promise<vo
   `)
 }
 
-/** Guest calls are best-effort dressing: never let one fail the capture. */
-async function tryGuest(execute: PreviewAnnotateGuest['executeJavaScript'], code: string): Promise<void> {
-  try {
-    await execute(code)
-  } catch {
-    // The overlay may be mid-teardown or the guest gone. Shoot anyway.
-  }
-}
-
+/** A picture of `rect`, with everything covered that the comment's text leaves
+ *  out. Rejects unless the page said so before it was taken and again after. */
 export async function captureAnnotateCrop(
   guest: PreviewAnnotateGuest,
   rect: AnnotatePinChrome['rect'],
@@ -190,20 +218,31 @@ export async function captureAnnotateCrop(
   // Keep both paint frames, capturePage and cleanup inside one bounded lease.
   // Waiting for the next user pick must not hold this lease.
   return withPreviewDeadline(async signal => {
-    const cleanup = '(function () { if (window.__hermesAnnotate) window.__hermesAnnotate.endCapture(); })()'
+    const cleanup = 'window.__hermesAnnotate ? window.__hermesAnnotate.endCapture() : false'
 
     try {
       return await guest.withActivity(async execute => {
+        let picture = ''
+        let kept: unknown = false
+
         try {
-          await tryGuest(execute, 'window.__hermesAnnotate ? window.__hermesAnnotate.beginCapture() : null')
+          const ready = await execute('window.__hermesAnnotate ? window.__hermesAnnotate.beginCapture() : false')
           signal.throwIfAborted()
 
-          return await guest.capture!(padRect(rect), signal)
+          if (ready === true) {
+            picture = await guest.capture!(padRect(rect), signal)
+          }
         } finally {
           if (!signal.aborted) {
-            await tryGuest(execute, cleanup)
+            kept = await execute(cleanup).catch(() => false)
           }
         }
+
+        if (!picture || kept !== true) {
+          throw new Error('the page could not be covered for a picture')
+        }
+
+        return picture
       }, signal)
     } finally {
       // A deadline can interrupt native capture before its promise settles.

@@ -4304,6 +4304,7 @@ export interface Translations extends NoticeTranslations, BillingTranslations {
       annotateOn: string
       annotateNeedPage: string
       annotateFailed: string
+      annotateLost: string
       commenting: string
       addComments: (count: number) => string
       commentPlaceholder: string
