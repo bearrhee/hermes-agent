@@ -30,6 +30,14 @@ def never_sent(statuses: dict) -> bool:
     return bool(statuses) and set(statuses.values()) == {RPC_NOT_SENT}
 
 
+def wake_unattended(server: Any) -> None:
+    """Have *server*'s task reconnect for a call that does not wait for it: a silent token refresh is fine, a sign-in
+    that opens after the call has failed is not. A reconnect the user has just asked for keeps its sign-in."""
+    if not server._reconnect_event.is_set():
+        server._reconnect_unattended = True
+    server._reconnect_event.set()
+
+
 def request_reconnect(server: Any, failed_session: Any) -> None:
     """Ask *server*'s task to reconnect, without waiting. Another call may already have rebuilt the session that
     failed (*failed_session*): that one stays."""
@@ -42,7 +50,7 @@ def request_reconnect(server: Any, failed_session: Any) -> None:
         if not rebuilt and server._in_connect_attempt is not True:
             server._ready.clear()
             server._woken_by_call = True
-            server._reconnect_event.set()
+            wake_unattended(server)
 
     loop = _loop._store.loop
     if loop is not None and loop.is_running():
