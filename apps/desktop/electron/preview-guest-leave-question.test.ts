@@ -4,6 +4,7 @@ import type { NavigationEntry, WebContents } from 'electron'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { GUEST_PRESS_CHANNEL } from './preview-guest-gesture'
+import { replaceAndReturn } from './preview-guest-leave'
 import {
   announcePreviewNavigation,
   LEAVE_MS,
@@ -13,7 +14,7 @@ import {
   type PreviewNavigationNotice,
   repeatPreviewStep,
   watchPreviewGuestLeave
-} from './preview-guest-leave'
+} from './preview-guest-leave-question'
 
 const SITE = 'https://docs.example'
 
@@ -42,6 +43,7 @@ function openTab() {
     hostWebContents: owner,
     id: 7,
     ipc: new EventEmitter(),
+    loadURL: async () => undefined,
     navigationHistory: history
   }) as unknown as EventEmitter & WebContents
 
@@ -111,6 +113,27 @@ it('keeps a page that asks to stay, and says what would have left it', () => {
   // Nothing is left over for the next time.
   object()
   expect(told()).toMatchObject({ command: undefined, link: undefined })
+})
+
+it('asks nobody about a page that Stop ends for the camera, also while a question about it is open', () => {
+  const { announce, guest, object, owner, start, told } = openTab()
+
+  announce({ kind: 'reload' })
+  object()
+  const { question } = told()
+  owner.send.mockClear()
+
+  replaceAndReturn(guest)
+  expect(object()).toBe(true)
+  expect(owner.send).not.toHaveBeenCalled()
+
+  // The page that comes back is asked about again, and Leave from before does not count for it.
+  start('about:blank', false)
+  guest.emit('did-navigate', {}, 'about:blank')
+  guest.emit('did-navigate', {}, `${SITE}/editor`)
+  announce({ kind: 'reload', question })
+  expect(object()).toBe(false)
+  expect(owner.send).toHaveBeenCalledOnce()
 })
 
 it.each<[string, PreviewNavigationNotice, string]>([
