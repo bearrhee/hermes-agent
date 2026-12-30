@@ -261,6 +261,7 @@ function MainModelActionControl({
   needsSetup,
   onActivateApiKey,
   onApiKeyDraftChange,
+  onRefreshModels,
   onSelectModel,
   onStartProviderSetup,
   selectedModel,
@@ -274,6 +275,7 @@ function MainModelActionControl({
   needsSetup: boolean
   onActivateApiKey: () => void
   onApiKeyDraftChange: (value: string) => void
+  onRefreshModels: () => Promise<void>
   onSelectModel: (model: string) => void
   onStartProviderSetup: () => void
   selectedModel: string
@@ -291,6 +293,7 @@ function MainModelActionControl({
         aria-label={m.model}
         className="w-full min-w-0 max-w-full @2xl:w-72 [&_[data-slot=select-value]]:truncate"
         models={selectedProviderModels}
+        onRefresh={onRefreshModels}
         onValueChange={onSelectModel}
         provider={selectedProviderRow}
         providerSlug={selectedProvider}
@@ -365,6 +368,7 @@ export interface MainModelSectionProps {
   onActivateApiKey: () => void
   onApiKeyDraftChange: (value: string) => void
   onApply: () => void
+  onRefreshModels: () => Promise<void>
   onSelectModel: (model: string) => void
   onStartProviderSetup: () => void
   onSwitchProvider: (slug: string) => void
