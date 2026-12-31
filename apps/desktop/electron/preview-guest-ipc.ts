@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, systemPreferences, webContents } from 'electron'
+import { app, BrowserWindow, ipcMain, session, systemPreferences, webContents } from 'electron'
 
 import { notePreviewNavClaim } from './browser-nav-gestures'
 import { askSystemForCapture } from './media-capture-permission'
@@ -25,6 +25,7 @@ import {
   executePreviewGuestScript,
   isPreviewGuestSession
 } from './preview-guest-throttle'
+import { watchPreviewPageIcon } from './preview-page-icon'
 
 /** Windows never asks: it has one switch for all desktop apps, and a page would fail without a word. */
 const systemCaptureAccess = async (kind: PreviewCapture) =>
@@ -82,6 +83,9 @@ export function registerPreviewGuestIpc(holdWindow: (owner: BrowserWindow) => ()
       watchPreviewGuestSignIn(contents)
       watchPreviewGuestCertificates(contents)
       watchPreviewGuestLeave(contents)
+      watchPreviewPageIcon(contents)
+      // The languages of the app's own fields, whose dictionaries are already on this computer.
+      contents.session.setSpellCheckerLanguages(session.defaultSession.getSpellCheckerLanguages())
       watchPreviewGuestPermissions(contents, systemCaptureAccess)
     }
   })

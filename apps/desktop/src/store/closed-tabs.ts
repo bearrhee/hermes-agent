@@ -1,5 +1,5 @@
 /**
- * ⌘⇧T's ONE closed-tab history: closed chat tiles AND closed side/tool panes
+ * ⌘⇧T's ONE closed-tab history: closed chat tiles, Browser pages AND side/tool panes
  * (Files, Review, Overview, Terminal, Logs, plugin panes), so reopen brings
  * back whatever was closed last — not an older chat behind a pane closed a
  * moment ago.
@@ -45,7 +45,10 @@ type PaneEntry = {
   slot?: { before: null | string; groupId: string }
 }
 
-export type ClosedTab = PaneEntry | { kind: 'tile'; tile: SessionTile }
+/** A closed Browser page. Kept with the chats of its profile, as its tab list is. */
+type PageEntry = { kind: 'page'; reopen: () => boolean; tabId: string }
+
+export type ClosedTab = PageEntry | PaneEntry | { kind: 'tile'; tile: SessionTile }
 
 type Stamped = ClosedTab & { seq: number }
 type StampedPane = PaneEntry & { seq: number }
@@ -58,10 +61,10 @@ let paneStack: StampedPane[] = []
 const tileStacks: Record<string, Stamped[]> = Object.create(null)
 let currentScope = (): string => ''
 
-const sameEntry = (a: ClosedTab, b: ClosedTab) =>
-  a.kind === 'pane'
-    ? b.kind === 'pane' && b.paneId === a.paneId
-    : b.kind === 'tile' && b.tile.storedSessionId === a.tile.storedSessionId
+const entryKey = (entry: ClosedTab) =>
+  entry.kind === 'tile' ? `tile ${entry.tile.storedSessionId}` : entry.kind === 'pane' ? entry.paneId : entry.tabId
+
+const sameEntry = (a: ClosedTab, b: ClosedTab) => a.kind === b.kind && entryKey(a) === entryKey(b)
 
 export function pushClosedTab(entry: ClosedTab): void {
   // Closing the same thing again moves it to the top rather than stacking a duplicate.
@@ -243,7 +246,10 @@ export function reopenLastClosedTab(reopenTile: (tile: SessionTile) => boolean):
       return
     }
 
-    if (entry.kind === 'pane' ? reopenClosedPane(entry) : reopenTile(entry.tile)) {
+    const reopened =
+      entry.kind === 'pane' ? reopenClosedPane(entry) : entry.kind === 'page' ? entry.reopen() : reopenTile(entry.tile)
+
+    if (reopened) {
       recordDislike('undo', 'closed_tab')
 
       return

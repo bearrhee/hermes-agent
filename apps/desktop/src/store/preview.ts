@@ -29,6 +29,7 @@ import { normalize } from '@/lib/text'
 import { $browserPages, addressToSave, forgetBrowserPage, forgetReplacedPage, noteBrowserPage } from './browser-pages'
 import { recordFeatureUse } from './desktop-metrics'
 import { $rightRailActiveTabId, fileBrowserSide, type RightRailTabId, selectRightRailTab } from './layout'
+import { rememberClosedPages } from './preview-closed-page'
 import { previewCommentOwner, roomInFront, roomOfOpen } from './preview-comment-owner'
 import { $dirtyPreviewUrls, holdDraftedTabs, prunePreviewDrafts, setPreviewDraft } from './preview-edit'
 import { $previewOpening, clearExplicitPreviewOpen, noteExplicitPreviewOpen, PREVIEW_TILE_PREFIX, previewPaneAway } from './preview-explicit'
@@ -1689,6 +1690,28 @@ function closeBackgroundTab(tabId: string) {
   }
 }
 
+/** ⌘⇧T: a page closed in a chat that is not on screen comes back in the one that is. */
+function reopenPage(tab: PreviewTab, index: number): boolean {
+  const tabs = $previewTabs.get()
+
+  if (tabs.some(({ id }) => id === tab.id)) {
+    return false
+  }
+
+  $previewTabs.set(tabs.toSpliced(index, 0, tab))
+
+  if (!$visiblePreviewTabs.get().some(({ id }) => id === tab.id)) {
+    const sessionId = currentSessionId($focusedStoredSessionId.get()) ?? undefined
+    $previewTabs.set(tabs.toSpliced(index, 0, { ...tab, openedInRoom: roomInFront(), room: undefined, sessionId }))
+  }
+
+  noteExplicitPreviewOpen(tab.id)
+  selectRightRailTab(tab.id)
+  $previewReveal.set({ id: tab.id, seq: ($previewReveal.get()?.seq ?? 0) + 1 })
+
+  return true
+}
+
 /** Close the `requested` tabs in one write, then re-home the selection once. A
  *  tab with an unsaved spot-editor draft never closes silently, whoever asks
  *  (the tab ✕, ⌘W, Close others/all, an agent's close_preview): it stays open
@@ -1705,6 +1728,7 @@ function closeRightRailTabs(requested: ReadonlySet<string>, { discardDrafts = fa
     return
   }
 
+  rememberClosedPages(current, tabIds, reopenPage)
   const next = current.filter(tab => !tabIds.has(tab.id))
   // The neighbour comes from the focused drawer: a hidden session's tab
   // must not become the selection.
